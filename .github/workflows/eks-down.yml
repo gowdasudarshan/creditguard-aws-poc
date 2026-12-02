@@ -1,0 +1,51 @@
+name: Ephemeral EKS Down (Auto-Destroy)
+
+on:
+  workflow_dispatch:
+    inputs:
+      aws_region:
+        description: "AWS Region (must match bootstrap TF_STATE_BUCKET region)"
+        required: true
+        default: "ap-south-1"
+  schedule:
+    # Runs nightly at 18:30 UTC (00:00 IST) so EKS never stays up overnight
+    - cron: "30 18 * * *"
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  destroy-eks:
+    # Skip scheduled runs until bootstrap TF_STATE_BUCKET variable is configured
+    if: ${{ vars.TF_STATE_BUCKET != '' }}
+    runs-on: ubuntu-latest
+    env:
+      TARGET_REGION: ${{ inputs.aws_region || vars.AWS_REGION || 'ap-south-1' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.TARGET_REGION }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.14.4"
+          terraform_wrapper: false
+
+      - name: Clean up Kubernetes resources if cluster exists
+        continue-on-error: true
+        run: |
+          aws eks update-kubeconfig --region "$TARGET_REGION" --name creditguard-ephemeral
+          kubectl delete namespace creditguard --ignore-not-found --timeout=120s
+
+      - name: Terraform Destroy Ephemeral EKS
+        working-directory: terraform/eks
+        run: |
+          terraform init \
+            -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
+            -backend-config="region=$TARGET_REGION"
+          terraform destroy -auto-approve -var="aws_region=$TARGET_REGION"

@@ -1,0 +1,52 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: creditguard-api
+  namespace: creditguard
+  labels:
+    app: creditguard-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: creditguard-api
+  template:
+    metadata:
+      labels:
+        app: creditguard-api
+    spec:
+      serviceAccountName: creditguard-sa
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 1000
+      containers:
+        - name: creditguard
+          image: ghcr.io/REPLACE_WITH_GITHUB_OWNER/creditguard:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: creditguard-config
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false

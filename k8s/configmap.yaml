@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: creditguard-config
+  namespace: creditguard
+data:
+  DEMO_MODE: "false"
+  REDIS_URL: "redis://redis.creditguard.svc.cluster.local:6379/0"
+  CACHE_TTL_SECONDS: "900"
+  CREDIT_BALANCE_USD: "77.21"
+  SCAN_REGIONS: "ap-south-1,us-east-1"

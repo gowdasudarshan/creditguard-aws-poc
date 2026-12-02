@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CreditGuard — AWS FinOps & Idle Auditor</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased">
+  <div class="max-w-6xl mx-auto px-4 py-8">
+    <!-- Header -->
+    <header class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-slate-800 pb-6 mb-8">
+      <div>
+        <div class="flex items-center gap-3">
+          <span class="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400 font-bold text-lg border border-emerald-500/30">$</span>
+          <h1 class="text-2xl font-bold tracking-tight">CreditGuard</h1>
+          <span id="mode-badge" class="text-xs px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">loading...</span>
+        </div>
+        <p class="text-sm text-slate-400 mt-1">On-demand AWS FinOps &amp; Idle Resource Auditor running on Ephemeral EKS</p>
+      </div>
+      <div class="flex items-center gap-3">
+        <button id="refresh-btn" onclick="loadAll(true)" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium transition cursor-pointer">
+          Force Live Scan (Bypass Cache)
+        </button>
+      </div>
+    </header>
+
+    <!-- Runtime Info Bar -->
+    <section class="mb-6 rounded-xl bg-slate-900/80 border border-slate-800 px-4 py-3 text-xs text-slate-400 flex flex-wrap gap-x-6 gap-y-2 items-center justify-between">
+      <div>Pod: <span id="pod-name" class="text-slate-200 font-mono">-</span></div>
+      <div>Redis Cache: <span id="redis-status" class="text-slate-200 font-mono">-</span></div>
+      <div>AWS Identity: <span id="aws-arn" class="text-slate-200 font-mono">-</span></div>
+    </section>
+
+    <!-- KPI Cards -->
+    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+      <div class="rounded-xl bg-slate-900 border border-slate-800 p-5">
+        <p class="text-xs uppercase tracking-wider text-slate-400">Available Credits</p>
+        <p id="kpi-credits" class="text-2xl font-bold text-emerald-400 mt-2">$--</p>
+        <p id="kpi-runway" class="text-xs text-slate-400 mt-1">Runway: -- days</p>
+      </div>
+      <div class="rounded-xl bg-slate-900 border border-slate-800 p-5">
+        <p class="text-xs uppercase tracking-wider text-slate-400">30-Day Spend</p>
+        <p id="kpi-spend" class="text-2xl font-bold text-slate-100 mt-2">$--</p>
+        <p id="kpi-daily" class="text-xs text-slate-400 mt-1">Burn: $--/day</p>
+      </div>
+      <div class="rounded-xl bg-slate-900 border border-slate-800 p-5">
+        <p class="text-xs uppercase tracking-wider text-slate-400">Idle Resources</p>
+        <p id="kpi-idle-count" class="text-2xl font-bold text-amber-400 mt-2">--</p>
+        <p id="kpi-regions" class="text-xs text-slate-400 mt-1">Regions: --</p>
+      </div>
+      <div class="rounded-xl bg-slate-900 border border-slate-800 p-5">
+        <p class="text-xs uppercase tracking-wider text-slate-400">Est. Monthly Waste</p>
+        <p id="kpi-waste" class="text-2xl font-bold text-rose-400 mt-2">$--</p>
+        <p id="kpi-cache" class="text-xs text-slate-400 mt-1">Cache: --</p>
+      </div>
+    </section>
+
+    <!-- Error banner -->
+    <div id="error-banner" class="hidden mb-6 rounded-xl bg-rose-950/60 border border-rose-800 p-4 text-sm text-rose-200"></div>
+
+    <!-- Main Content Grid -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <!-- Idle Findings Table -->
+      <section class="lg:col-span-2 rounded-xl bg-slate-900 border border-slate-800 overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+          <h2 class="font-semibold text-slate-100">Idle &amp; Cost-Burning Resources</h2>
+          <span class="text-xs text-slate-400">Sorted by monthly waste</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-sm">
+            <thead class="bg-slate-950/60 text-xs uppercase text-slate-400">
+              <tr>
+                <th class="px-4 py-3">Region</th>
+                <th class="px-4 py-3">Type</th>
+                <th class="px-4 py-3">Resource ID</th>
+                <th class="px-4 py-3">Details</th>
+                <th class="px-4 py-3 text-right">Est. / mo</th>
+              </tr>
+            </thead>
+            <tbody id="idle-tbody" class="divide-y divide-slate-800">
+              <tr><td colspan="5" class="px-4 py-6 text-center text-slate-500">Scanning regions...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Top AWS Services Spend -->
+      <section class="rounded-xl bg-slate-900 border border-slate-800 p-5">
+        <h2 class="font-semibold text-slate-100 mb-4">Top Services (30d)</h2>
+        <div id="services-list" class="space-y-4 text-sm">
+          <p class="text-slate-500">Loading Cost Explorer data...</p>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    async function loadAll(refresh = false) {
+      const btn = document.getElementById("refresh-btn");
+      btn.disabled = true;
+      btn.textContent = "Scanning...";
+      const errBanner = document.getElementById("error-banner");
+      errBanner.classList.add("hidden");
+
+      try {
+        const q = refresh ? "?refresh=true" : "";
+        const [idRes, sumRes, idleRes] = await Promise.all([
+          fetch("/api/identity"),
+          fetch(`/api/summary${q}`),
+          fetch(`/api/idle${q}`),
+        ]);
+
+        const identity = await idRes.json();
+        const summary = await sumRes.json();
+        const idle = await idleRes.json();
+
+        // Runtime bar
+        document.getElementById("pod-name").textContent = identity.pod_hostname;
+        document.getElementById("redis-status").textContent = identity.redis_connected ? "connected" : "disabled / local";
+        document.getElementById("aws-arn").textContent = identity.aws_identity?.arn || "-";
+
+        const badge = document.getElementById("mode-badge");
+        badge.textContent = identity.demo_mode ? "DEMO MODE" : "LIVE AWS";
+        badge.className = identity.demo_mode
+          ? "text-xs px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30"
+          : "text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30";
+
+        // KPIs
+        document.getElementById("kpi-credits").textContent = `$${summary.credit_balance_usd.toFixed(2)}`;
+        document.getElementById("kpi-runway").textContent = `Runway: ~${summary.estimated_runway_days} days`;
+        document.getElementById("kpi-spend").textContent = `$${summary.total_cost_usd.toFixed(2)}`;
+        document.getElementById("kpi-daily").textContent = `Burn: $${summary.daily_burn_usd.toFixed(3)}/day`;
+        document.getElementById("kpi-idle-count").textContent = idle.count;
+        document.getElementById("kpi-regions").textContent = `Regions: ${idle.regions_scanned.join(", ")}`;
+        document.getElementById("kpi-waste").textContent = `$${idle.estimated_monthly_waste_usd.toFixed(2)}`;
+        document.getElementById("kpi-cache").textContent = `Cache: ${idle.cache_status || "-"}`;
+
+        // Errors if any
+        const errs = [];
+        if (summary.error) errs.push(`Cost Explorer: ${summary.error}`);
+        if (idle.errors && idle.errors.length) errs.push(...idle.errors);
+        if (errs.length) {
+          errBanner.textContent = errs.join(" | ");
+          errBanner.classList.remove("hidden");
+        }
+
+        // Idle table
+        const tbody = document.getElementById("idle-tbody");
+        if (!idle.findings.length) {
+          tbody.innerHTML = `<tr><td colspan="5" class="px-4 py-6 text-center text-emerald-400">No idle resources found!</td></tr>`;
+        } else {
+          tbody.innerHTML = idle.findings.map(f => `
+            <tr class="hover:bg-slate-800/40">
+              <td class="px-4 py-3 font-mono text-xs text-slate-300">${escapeHtml(f.region)}</td>
+              <td class="px-4 py-3 font-medium">${escapeHtml(f.resource_type)}</td>
+              <td class="px-4 py-3 font-mono text-xs text-sky-300">${escapeHtml(f.resource_id)}</td>
+              <td class="px-4 py-3 text-slate-300">${escapeHtml(f.reason)}</td>
+              <td class="px-4 py-3 text-right font-mono text-rose-300">$${f.estimated_monthly_usd.toFixed(2)}</td>
+            </tr>
+          `).join("");
+        }
+
+        // Services bars
+        const svcList = document.getElementById("services-list");
+        if (!summary.services.length) {
+          svcList.innerHTML = `<p class="text-slate-500">No service spend recorded.</p>`;
+        } else {
+          const maxCost = Math.max(...summary.services.map(s => s.cost_usd), 0.01);
+          svcList.innerHTML = summary.services.map(s => {
+            const pct = Math.min(100, Math.round((s.cost_usd / maxCost) * 100));
+            return `
+              <div>
+                <div class="flex justify-between text-xs mb-1 gap-2">
+                  <span class="text-slate-300 truncate">${escapeHtml(s.service)}</span>
+                  <span class="font-mono text-slate-200">$${s.cost_usd.toFixed(2)}</span>
+                </div>
+                <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                  <div class="h-full bg-emerald-500 rounded-full" style="width: ${pct}%"></div>
+                </div>
+              </div>
+            `;
+          }).join("");
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Force Live Scan (Bypass Cache)";
+      }
+    }
+
+    loadAll(false);
+  </script>
+</body>
+</html>

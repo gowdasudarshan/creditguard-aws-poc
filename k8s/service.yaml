@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: creditguard
+  namespace: creditguard
+spec:
+  # ClusterIP keeps AWS costs at $0 (no $18/mo AWS LoadBalancer created).
+  # Access securely via: kubectl -n creditguard port-forward svc/creditguard 8080:80
+  type: ClusterIP
+  selector:
+    app: creditguard-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
