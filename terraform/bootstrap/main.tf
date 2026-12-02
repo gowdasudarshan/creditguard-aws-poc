@@ -71,6 +71,9 @@ data "aws_iam_openid_connect_provider" "existing_github" {
 
 locals {
   oidc_provider_arn = var.create_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : data.aws_iam_openid_connect_provider.existing_github[0].arn
+  repo_parts        = split("/", var.github_repo)
+  repo_owner        = local.repo_parts[0]
+  repo_name         = local.repo_parts[1]
 }
 
 data "aws_iam_policy_document" "github_assume" {
@@ -92,7 +95,12 @@ data "aws_iam_policy_document" "github_assume" {
     condition {
       test     = "StringLike"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repo}:*"]
+      values = [
+        # Classic OIDC subject format
+        "repo:${var.github_repo}:*",
+        # Immutable OIDC subject format (repos created after July 15, 2026 include numeric IDs)
+        "repo:${local.repo_owner}@*/${local.repo_name}@*:*",
+      ]
     }
   }
 }
