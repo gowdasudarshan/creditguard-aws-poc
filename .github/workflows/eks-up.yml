@@ -97,3 +97,10 @@ jobs:
           echo "aws eks update-kubeconfig --region ${{ inputs.aws_region }} --name ${{ steps.tf.outputs.cluster_name }}" >> "$GITHUB_STEP_SUMMARY"
           echo "kubectl -n creditguard port-forward svc/creditguard 8080:80" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Debug pods on deployment failure
+        if: failure()
+        continue-on-error: true
+        run: |
+          kubectl -n creditguard get pods -o wide
+          kubectl -n creditguard get events --sort-by=.lastTimestamp | tail -n 20

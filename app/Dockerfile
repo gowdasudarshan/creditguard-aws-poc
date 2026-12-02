@@ -12,7 +12,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PORT=8080
 
-RUN groupadd --system appgroup && useradd --system --gid appgroup appuser
+RUN groupadd --system --gid 1000 appgroup && useradd --system --uid 1000 --gid 1000 appuser
 
 WORKDIR /app
 COPY --from=builder /wheels /wheels
@@ -21,7 +21,7 @@ RUN pip install --no-cache-dir --no-index --find-links=/wheels /wheels/* && rm -
 COPY main.py aws_scanner.py ./
 COPY templates/ ./templates/
 
-USER appuser
+USER 1000:1000
 EXPOSE 8080
 
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080"]
